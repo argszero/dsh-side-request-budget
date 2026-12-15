@@ -1,0 +1,29 @@
+# The @argszero/dsh-side-request-budget bundle patch.
+#
+# It needs no deployment-specific config to mount. With no config it trims
+# side requests whose declared purpose is 'timeline-report' when they exceed
+# the resolved model context window (minus the request's maxTokens and a small
+# safety reserve). Requests that already fit, main conversation requests
+# (purpose absent) and compaction requests are left untouched.
+#
+# What it does not do: it does not pause dsh-timeline's minute retry scheduler,
+# and it does not change the session log. The trimmed request is what the
+# provider receives; the durable log keeps what Timeline wrote.
+#
+# Tune via a profile layer if desired:
+#
+#   - set:
+#       - id: side-request-budget
+#         config:
+#           purposes: ['timeline-report']   # aux purposes to budget (default)
+#           onOverBudget: trim              # trim | reject (local error, no provider call)
+#           maxInputTokens: 0               # 0 = use the model context window only
+#           safetyTokens: 512               # reserve kept free below the window
+#           charsPerToken: 4
+#           nonAsciiTokensPerChar: 1.5
+#           observeOnly: false              # true = report, send unchanged
+#           warnLimit: 5                    # bounded diagnostics; 0 silences them
+
+- insert:
+    - id: side-request-budget
+      name: '@argszero/dsh-side-request-budget'

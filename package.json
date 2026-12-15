@@ -1,0 +1,61 @@
+{
+  "name": "@argszero/dsh-side-request-budget",
+  "version": "0.1.0",
+  "description": "Keep over-window auxiliary requests such as dsh-timeline reports inside the model context window. dsh-timeline builds a base report by re-sending the main request's full message list plus report instructions; on a long session that snapshot exceeds the effective context window and every retry fails the same way. Mounted on the public llm/stream waterfall, this plugin trims the oldest complete message groups of side requests that declare purpose 'timeline-report' until they fit the resolved model context window, or rejects an untrimmable request locally before dispatch so no provider usage is booked. Answers discussions #15703 and #15651.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/index.d.ts",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/argszero/dsh-side-request-budget.git"
+  },
+  "homepage": "https://github.com/argszero/dsh-side-request-budget#readme",
+  "bugs": {
+    "url": "https://github.com/argszero/dsh-side-request-budget/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "llm-stream",
+    "timeline",
+    "context-window",
+    "side-request"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "pretest": "tsc",
+    "prepublishOnly": "tsc",
+    "test": "node --test \"test/*.spec.mjs\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.5.0"
+  }
+}
