@@ -1,6 +1,6 @@
 {
   "name": "@argszero/dsh-side-request-budget",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keep over-window auxiliary requests such as dsh-timeline reports inside the model context window. dsh-timeline builds a base report by re-sending the main request's full message list plus report instructions; on a long session that snapshot exceeds the effective context window and every retry fails the same way. Mounted on the public llm/stream waterfall, this plugin trims the oldest complete message groups of side requests that declare purpose 'timeline-report' until they fit the resolved model context window, or rejects an untrimmable request locally before dispatch so no provider usage is booked. Answers discussions #15703 and #15651.",
   "license": "MIT",
   "type": "module",

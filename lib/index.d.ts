@@ -24,22 +24,32 @@
  *
  * For a matching request it resolves the exact model metadata
  * (`ctx.llm.resolveModelInfo`) to read `context.contextWindow`, computes the
- * input budget as `contextWindow - maxTokens - safetyTokens` (optionally
- * clamped by `maxInputTokens`), and estimates the request's token count from
- * its text (ASCII at `charsPerToken` characters per token, non-ASCII at
- * `nonAsciiTokensPerChar` tokens per character — conservative for CJK).
+ * input budget as
+ * `contextWindow - max(maxTokens, minOutputTokens) - (ceil(contextWindow * safetyRatio) + safetyTokens)`
+ * (optionally clamped by `maxInputTokens`), and estimates the request's token
+ * count from its text (ASCII at `charsPerToken` characters per token, non-ASCII
+ * at `nonAsciiTokensPerChar` tokens per character — conservative for CJK).
+ *
+ * The output reservation floors at `minOutputTokens` and the reserve scales
+ * with the window because a provider clamps its own output when the input it
+ * counts fills the window: pi-ai reduces `maxTokens` to `1` there, the report
+ * ends after a handful of tokens, and Timeline's `max-tokens` finish is a
+ * deterministic failure. Reserving a share of the window absorbs the drift
+ * between this plugin's estimator and the provider's tokenizer; the floor
+ * keeps room for an answer once the oldest groups are dropped.
  *
  * - **Fits:** the identical request object is dispatched (`next()`), no copy,
- *   no re-dispatch, no diagnostic.
+ *   no re-dispatch, no diagnostic, and `maxTokens` is never raised.
  * - **Over budget (`onOverBudget: 'trim'`, default):** the oldest complete
  *   message groups are dropped until the rest fits. Leading system messages
  *   are always kept; an assistant tool-call message and the tool results that
  *   answer it stay or go as one group, so no orphan call or result is left
  *   behind; when a trimmed suffix can start at a user message, it does. The
  *   newest messages — including Timeline's trailing report instruction — are
- *   kept. The trimmed request is re-dispatched through `ctx.llm.stream()` and
- *   registered in a `WeakSet` so the listener recognises its own re-dispatch
- *   and terminates.
+ *   kept. When the request asks for less than `minOutputTokens`, the
+ *   dispatched copy raises `maxTokens` to the floor. The trimmed request is
+ *   re-dispatched through `ctx.llm.stream()` and registered in a `WeakSet` so
+ *   the listener recognises its own re-dispatch and terminates.
  * - **Still over budget (`untrimmable`, or `onOverBudget: 'reject'`):** the
  *   plugin yields a terminal `finish` chunk with code
  *   `CONTEXT_WINDOW_EXCEEDED` and a message saying the request was rejected
@@ -83,6 +93,10 @@ export interface Config {
     maxInputTokens?: number;
     /** Tokens kept free below the window in addition to the request's maxTokens. Default `512`. */
     safetyTokens?: number;
+    /** Minimum output reservation counted against the window; a trimmed request asking for less has its `maxTokens` raised to it. Default `1024`. */
+    minOutputTokens?: number;
+    /** Fraction of the context window kept free for provider token-counting drift. Default `0.15`. */
+    safetyRatio?: number;
     /** ASCII characters per token in the estimator. Default `4`. */
     charsPerToken?: number;
     /** Estimated tokens per non-ASCII character. Default `1.5`. */
@@ -98,6 +112,8 @@ export interface ResolvedConfig {
     readonly onOverBudget: 'trim' | 'reject';
     readonly maxInputTokens: number;
     readonly safetyTokens: number;
+    readonly minOutputTokens: number;
+    readonly safetyRatio: number;
     readonly charsPerToken: number;
     readonly nonAsciiTokensPerChar: number;
     readonly observeOnly: boolean;
@@ -190,7 +206,7 @@ export declare function estimateRequestTokens(input: {
 export declare function resolveBudget(input: {
     readonly contextWindow?: number;
     readonly maxTokens?: number;
-}, config: Pick<ResolvedConfig, 'safetyTokens' | 'maxInputTokens'>): number | undefined;
+}, config: Pick<ResolvedConfig, 'safetyTokens' | 'maxInputTokens' | 'minOutputTokens' | 'safetyRatio'>): number | undefined;
 /**
  * Split non-system messages into atomic groups: an assistant tool-call message
  * together with the tool-result messages that answer it is one group, every

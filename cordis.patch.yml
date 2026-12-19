@@ -2,9 +2,9 @@
 #
 # It needs no deployment-specific config to mount. With no config it trims
 # side requests whose declared purpose is 'timeline-report' when they exceed
-# the resolved model context window (minus the request's maxTokens and a small
-# safety reserve). Requests that already fit, main conversation requests
-# (purpose absent) and compaction requests are left untouched.
+# the resolved model context window (minus the output reservation, a window
+# share and a fixed reserve). Requests that already fit, main conversation
+# requests (purpose absent) and compaction requests are left untouched.
 #
 # What it does not do: it does not pause dsh-timeline's minute retry scheduler,
 # and it does not change the session log. The trimmed request is what the
@@ -18,7 +18,9 @@
 #           purposes: ['timeline-report']   # aux purposes to budget (default)
 #           onOverBudget: trim              # trim | reject (local error, no provider call)
 #           maxInputTokens: 0               # 0 = use the model context window only
-#           safetyTokens: 512               # reserve kept free below the window
+#           safetyTokens: 512               # fixed reserve kept free below the window
+#           minOutputTokens: 1024           # output floor: lower maxTokens is raised to it
+#           safetyRatio: 0.15               # share of the window kept free for tokenizer drift
 #           charsPerToken: 4
 #           nonAsciiTokensPerChar: 1.5
 #           observeOnly: false              # true = report, send unchanged

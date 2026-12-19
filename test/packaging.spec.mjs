@@ -61,6 +61,7 @@ test('the README names the discussions it answers and the install channel that e
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
   assert.match(readme, /discussions\/15703/)
   assert.match(readme, /discussions\/15651/)
-  assert.match(readme, /dsh plugin --profile <profile> add github:argszero\/dsh-side-request-budget#v0\.1\.0/)
+  assert.match(readme, /discussions\/16054/)
+  assert.match(readme, /dsh plugin --profile <profile> add github:argszero\/dsh-side-request-budget#v0\.2\.0/)
   assert.doesNotMatch(readme, /npm install @argszero\/dsh-side-request-budget/)
 })

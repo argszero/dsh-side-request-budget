@@ -75,13 +75,22 @@ test('groupMessages treats role tool and source kind tool as results', () => {
   assert.equal(groupMessages([call, byRole, bySource]).length, 1)
 })
 
-test('resolveBudget subtracts the output reservation and safety reserve', () => {
-  assert.equal(resolveBudget({ contextWindow: 1000, maxTokens: 100 }, { safetyTokens: 20, maxInputTokens: 0 }), 880)
-  assert.equal(resolveBudget({ contextWindow: 1000 }, { safetyTokens: 20, maxInputTokens: 0 }), 980)
-  assert.equal(resolveBudget({}, { safetyTokens: 20, maxInputTokens: 0 }), undefined)
-  assert.equal(resolveBudget({}, { safetyTokens: 20, maxInputTokens: 200 }), 200)
-  assert.equal(resolveBudget({ contextWindow: 1000, maxTokens: 100 }, { safetyTokens: 0, maxInputTokens: 500 }), 500)
-  assert.equal(resolveBudget({ contextWindow: 100, maxTokens: 100 }, { safetyTokens: 0, maxInputTokens: 0 }), 0)
+test('resolveBudget subtracts the output reservation and safety reserve and never goes negative', () => {
+  const bare = { safetyTokens: 20, maxInputTokens: 0, minOutputTokens: 0, safetyRatio: 0 }
+  assert.equal(resolveBudget({ contextWindow: 1000, maxTokens: 100 }, bare), 880)
+  assert.equal(resolveBudget({ contextWindow: 1000 }, bare), 980)
+  assert.equal(resolveBudget({}, bare), undefined)
+  assert.equal(resolveBudget({}, { ...bare, maxInputTokens: 200 }), 200)
+  assert.equal(resolveBudget({ contextWindow: 1000, maxTokens: 100 }, { ...bare, safetyTokens: 0, maxInputTokens: 500 }), 500)
+  assert.equal(resolveBudget({ contextWindow: 100, maxTokens: 100 }, { ...bare, safetyTokens: 0 }), 0)
+  // Shipped defaults: output floors at minOutputTokens and 15% of the window stays free.
+  const defaults = { safetyTokens: 512, maxInputTokens: 0, minOutputTokens: 1024, safetyRatio: 0.15 }
+  assert.equal(resolveBudget({ contextWindow: 10000, maxTokens: 100 }, defaults), 10000 - 1024 - (1500 + 512))
+  assert.equal(resolveBudget({ contextWindow: 20000, maxTokens: 4096 }, defaults), 20000 - 4096 - (3000 + 512))
+  // A window too small to host the floor and the reserve yields 0, never a negative budget.
+  assert.equal(resolveBudget({ contextWindow: 1000, maxTokens: 100 }, defaults), 0)
+  // The absolute cap still applies on top of the window-derived budget.
+  assert.equal(resolveBudget({ contextWindow: 10000, maxTokens: 100 }, { ...defaults, maxInputTokens: 4000 }), 4000)
 })
 
 test('planBudget leaves a request that fits completely unchanged', () => {
@@ -217,6 +226,8 @@ test('resolveConfig fills defaults and copies supplied purposes', () => {
     onOverBudget: 'trim',
     maxInputTokens: 0,
     safetyTokens: 512,
+    minOutputTokens: 1024,
+    safetyRatio: 0.15,
     charsPerToken: 4,
     nonAsciiTokensPerChar: 1.5,
     observeOnly: false,
@@ -253,6 +264,11 @@ test('the mount config schema rejects unknown keys and wrong types, naming the k
     [{ observeOnly: 'yes' }, /"observeOnly"/],
     [{ maxInputTokens: -1 }, /"maxInputTokens"/],
     [{ safetyTokens: 1.5 }, /"safetyTokens"/],
+    [{ minOutputTokens: -1 }, /"minOutputTokens"/],
+    [{ minOutputTokens: 1.5 }, /"minOutputTokens"/],
+    [{ safetyRatio: 1 }, /"safetyRatio"/],
+    [{ safetyRatio: -0.1 }, /"safetyRatio"/],
+    [{ safetyRatio: '0.1' }, /"safetyRatio"/],
     [{ warnLimit: -2 }, /"warnLimit"/],
     [{ charsPerToken: 0 }, /"charsPerToken"/],
     [{ nonAsciiTokensPerChar: -1 }, /"nonAsciiTokensPerChar"/],

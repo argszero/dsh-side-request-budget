@@ -4,8 +4,10 @@ Keep over-window side requests — `dsh-timeline` reports in particular — insi
 the model context window, instead of re-sending the same oversized snapshot
 every minute until someone turns reports off.
 
-Answers [discussion #15703](https://github.com/deepseek-ai/deepseek-harness/discussions/15703)
-and [discussion #15651](https://github.com/deepseek-ai/deepseek-harness/discussions/15651).
+Answers [discussion #15703](https://github.com/deepseek-ai/deepseek-harness/discussions/15703),
+[discussion #15651](https://github.com/deepseek-ai/deepseek-harness/discussions/15651)
+and the request-size half of
+[discussion #16054](https://github.com/deepseek-ai/deepseek-harness/discussions/16054).
 
 ## The problem this removes
 
@@ -35,8 +37,9 @@ For a matching request it:
 
 1. resolves the exact model metadata with `ctx.llm.resolveModelInfo()` and reads
    `context.contextWindow`;
-2. computes the input budget as `contextWindow − maxTokens − safetyTokens`
-   (optionally clamped by `maxInputTokens`);
+2. computes the input budget as
+   `contextWindow − max(maxTokens, minOutputTokens) − (ceil(contextWindow × safetyRatio) + safetyTokens)`
+   (optionally clamped by `maxInputTokens`), floored at 0;
 3. estimates the request's input tokens: ASCII text at `charsPerToken`
    characters per token, non-ASCII text at `nonAsciiTokensPerChar` tokens per
    character — conservative for CJK instead of an English-shaped rule.
@@ -50,9 +53,12 @@ Then:
   an assistant tool-call message and the tool results answering it stay or go
   as one group; when a trimmed suffix can start at a user message, it does; the
   newest messages, including Timeline's trailing report instruction, are kept.
-  The trimmed request is re-dispatched through `ctx.llm.stream()` under a
-  `WeakSet` guard so the listener terminates and other listeners see exactly
-  one dispatch.
+  When the request asks for less than `minOutputTokens`, the dispatched copy
+  raises `maxTokens` to that floor — a provider that clamps the output to one
+  token once the input fills the window turns the report into a deterministic
+  `max-tokens` failure. The trimmed request is re-dispatched through
+  `ctx.llm.stream()` under a `WeakSet` guard so the listener terminates and
+  other listeners see exactly one dispatch.
 - **Still over budget** (or `onOverBudget: 'reject'`) — the plugin yields a
   terminal `finish` chunk with code `CONTEXT_WINDOW_EXCEEDED` and a message
   saying the request was rejected locally before dispatch. No adapter runs, no
@@ -72,7 +78,7 @@ Then:
 ## Install
 
 ```sh
-dsh plugin --profile <profile> add github:argszero/dsh-side-request-budget#v0.1.0
+dsh plugin --profile <profile> add github:argszero/dsh-side-request-budget#v0.2.0
 ```
 
 No configuration is required. To tune it, add a profile layer:
@@ -84,7 +90,9 @@ No configuration is required. To tune it, add a profile layer:
         purposes: ['timeline-report']   # aux purposes to budget
         onOverBudget: trim              # trim | reject (local error, no provider call)
         maxInputTokens: 0               # 0 = use the model context window only
-        safetyTokens: 512               # reserve kept free below the window
+        safetyTokens: 512               # fixed reserve kept free below the window
+        minOutputTokens: 1024           # output floor: lower maxTokens is raised to it
+        safetyRatio: 0.15               # share of the window kept free for tokenizer drift
         charsPerToken: 4
         nonAsciiTokensPerChar: 1.5
         observeOnly: false              # true = report, send unchanged

@@ -24,22 +24,32 @@
  *
  * For a matching request it resolves the exact model metadata
  * (`ctx.llm.resolveModelInfo`) to read `context.contextWindow`, computes the
- * input budget as `contextWindow - maxTokens - safetyTokens` (optionally
- * clamped by `maxInputTokens`), and estimates the request's token count from
- * its text (ASCII at `charsPerToken` characters per token, non-ASCII at
- * `nonAsciiTokensPerChar` tokens per character — conservative for CJK).
+ * input budget as
+ * `contextWindow - max(maxTokens, minOutputTokens) - (ceil(contextWindow * safetyRatio) + safetyTokens)`
+ * (optionally clamped by `maxInputTokens`), and estimates the request's token
+ * count from its text (ASCII at `charsPerToken` characters per token, non-ASCII
+ * at `nonAsciiTokensPerChar` tokens per character — conservative for CJK).
+ *
+ * The output reservation floors at `minOutputTokens` and the reserve scales
+ * with the window because a provider clamps its own output when the input it
+ * counts fills the window: pi-ai reduces `maxTokens` to `1` there, the report
+ * ends after a handful of tokens, and Timeline's `max-tokens` finish is a
+ * deterministic failure. Reserving a share of the window absorbs the drift
+ * between this plugin's estimator and the provider's tokenizer; the floor
+ * keeps room for an answer once the oldest groups are dropped.
  *
  * - **Fits:** the identical request object is dispatched (`next()`), no copy,
- *   no re-dispatch, no diagnostic.
+ *   no re-dispatch, no diagnostic, and `maxTokens` is never raised.
  * - **Over budget (`onOverBudget: 'trim'`, default):** the oldest complete
  *   message groups are dropped until the rest fits. Leading system messages
  *   are always kept; an assistant tool-call message and the tool results that
  *   answer it stay or go as one group, so no orphan call or result is left
  *   behind; when a trimmed suffix can start at a user message, it does. The
  *   newest messages — including Timeline's trailing report instruction — are
- *   kept. The trimmed request is re-dispatched through `ctx.llm.stream()` and
- *   registered in a `WeakSet` so the listener recognises its own re-dispatch
- *   and terminates.
+ *   kept. When the request asks for less than `minOutputTokens`, the
+ *   dispatched copy raises `maxTokens` to the floor. The trimmed request is
+ *   re-dispatched through `ctx.llm.stream()` and registered in a `WeakSet` so
+ *   the listener recognises its own re-dispatch and terminates.
  * - **Still over budget (`untrimmable`, or `onOverBudget: 'reject'`):** the
  *   plugin yields a terminal `finish` chunk with code
  *   `CONTEXT_WINDOW_EXCEEDED` and a message saying the request was rejected
@@ -86,6 +96,10 @@ export interface Config {
   maxInputTokens?: number
   /** Tokens kept free below the window in addition to the request's maxTokens. Default `512`. */
   safetyTokens?: number
+  /** Minimum output reservation counted against the window; a trimmed request asking for less has its `maxTokens` raised to it. Default `1024`. */
+  minOutputTokens?: number
+  /** Fraction of the context window kept free for provider token-counting drift. Default `0.15`. */
+  safetyRatio?: number
   /** ASCII characters per token in the estimator. Default `4`. */
   charsPerToken?: number
   /** Estimated tokens per non-ASCII character. Default `1.5`. */
@@ -102,6 +116,8 @@ export interface ResolvedConfig {
   readonly onOverBudget: 'trim' | 'reject'
   readonly maxInputTokens: number
   readonly safetyTokens: number
+  readonly minOutputTokens: number
+  readonly safetyRatio: number
   readonly charsPerToken: number
   readonly nonAsciiTokensPerChar: number
   readonly observeOnly: boolean
@@ -155,6 +171,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     onOverBudget: config.onOverBudget ?? 'trim',
     maxInputTokens: config.maxInputTokens ?? 0,
     safetyTokens: config.safetyTokens ?? 512,
+    minOutputTokens: config.minOutputTokens ?? 1024,
+    safetyRatio: config.safetyRatio ?? 0.15,
     charsPerToken: config.charsPerToken ?? 4,
     nonAsciiTokensPerChar: config.nonAsciiTokensPerChar ?? 1.5,
     observeOnly: config.observeOnly ?? false,
@@ -180,6 +198,8 @@ function validate(value: unknown): { value: ResolvedConfig } | { issues: { messa
     'onOverBudget',
     'maxInputTokens',
     'safetyTokens',
+    'minOutputTokens',
+    'safetyRatio',
     'charsPerToken',
     'nonAsciiTokensPerChar',
     'observeOnly',
@@ -204,12 +224,16 @@ function validate(value: unknown): { value: ResolvedConfig } | { issues: { messa
   if (observeOnly !== undefined && typeof observeOnly !== 'boolean') {
     issues.push({ message: 'side-request-budget: "observeOnly" must be a boolean' })
   }
-  const integerKeys = ['maxInputTokens', 'safetyTokens', 'warnLimit'] as const
+  const integerKeys = ['maxInputTokens', 'safetyTokens', 'minOutputTokens', 'warnLimit'] as const
   for (const key of integerKeys) {
     const setting = row[key]
     if (setting !== undefined && (typeof setting !== 'number' || !Number.isInteger(setting) || setting < 0)) {
       issues.push({ message: `side-request-budget: "${key}" must be a non-negative integer` })
     }
+  }
+  const safetyRatio = row['safetyRatio']
+  if (safetyRatio !== undefined && (typeof safetyRatio !== 'number' || !Number.isFinite(safetyRatio) || safetyRatio < 0 || safetyRatio >= 1)) {
+    issues.push({ message: 'side-request-budget: "safetyRatio" must be a number in [0, 1)' })
   }
   const positiveKeys = ['charsPerToken', 'nonAsciiTokensPerChar'] as const
   for (const key of positiveKeys) {
@@ -298,14 +322,17 @@ export function estimateRequestTokens(
  */
 export function resolveBudget(
   input: { readonly contextWindow?: number; readonly maxTokens?: number },
-  config: Pick<ResolvedConfig, 'safetyTokens' | 'maxInputTokens'>,
+  config: Pick<ResolvedConfig, 'safetyTokens' | 'maxInputTokens' | 'minOutputTokens' | 'safetyRatio'>,
 ): number | undefined {
   let budget: number | undefined
   if (input.contextWindow !== undefined && Number.isFinite(input.contextWindow) && input.contextWindow > 0) {
-    const output = input.maxTokens !== undefined && Number.isFinite(input.maxTokens) && input.maxTokens > 0
+    const window = Math.floor(input.contextWindow)
+    const requested = input.maxTokens !== undefined && Number.isFinite(input.maxTokens) && input.maxTokens > 0
       ? Math.ceil(input.maxTokens)
       : 0
-    budget = Math.floor(input.contextWindow) - output - config.safetyTokens
+    const output = Math.max(requested, config.minOutputTokens)
+    const reserve = Math.ceil(window * config.safetyRatio) + config.safetyTokens
+    budget = Math.max(0, window - output - reserve)
   }
   if (config.maxInputTokens > 0) {
     budget = budget === undefined ? config.maxInputTokens : Math.min(budget, config.maxInputTokens)
@@ -401,7 +428,7 @@ export function planBudget(
   if (budget <= 0) {
     return {
       kind: 'untrimmable',
-      message: `side request budget: the ${budget}-token input budget leaves no room after the output reservation and safety reserve; rejected locally before dispatch`,
+      message: `side request budget: the input budget (${budget} tokens) leaves no room after the output reservation and safety reserve; rejected locally before dispatch`,
       estimated: before,
       budget,
       before,
@@ -531,6 +558,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       yield* next()
       return
     }
+    const requested = options.maxTokens
+    const raised = typeof requested === 'number' && Number.isFinite(requested)
+      && requested < resolved.minOutputTokens
     const budget = resolveBudget(
       {
         ...(contextWindow === undefined ? {} : { contextWindow }),
@@ -570,9 +600,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       return
     }
     report(describePlan(plan))
+    if (raised) report(`output reservation ${requested} is below the ${resolved.minOutputTokens}-token floor; raised to ${resolved.minOutputTokens}`)
     const replacement: GenerateOptions = {
       ...options,
       messages: plan.messages as unknown as GenerateOptions['messages'],
+      ...(raised ? { maxTokens: resolved.minOutputTokens } : {}),
     }
     dispatched.add(replacement)
     yield* ctx.llm.stream(replacement)

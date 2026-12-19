@@ -93,6 +93,9 @@ const toolResult = (callId, value) => ({
   source: { kind: 'tool', callId },
   toolCallId: callId,
 })
+// The trimming cases run against tiny windows that cannot host the shipped
+// 1024-token output floor, so floor and proportional reserve are zeroed there.
+const TIGHT = { safetyTokens: 0, minOutputTokens: 0, safetyRatio: 0, charsPerToken: 4 }
 const timeline = (messages, extra = {}) => ({
   provider: 'probe',
   model: 'm',
@@ -114,7 +117,7 @@ test('a timeline report that fits is dispatched as the identical object', async 
 
 test('an over-window timeline report reaches the adapter trimmed to its budget', async () => {
   const { ctx, adapter, observed, warnings } = await mount(
-    { safetyTokens: 0, charsPerToken: 4 },
+    TIGHT,
     { contextWindow: 1000 },
   )
   const messages = [
@@ -152,7 +155,7 @@ test('an over-window timeline report reaches the adapter trimmed to its budget',
 
 test('the prepared-call path Timeline uses passes through the waterfall and is trimmed', async () => {
   const { ctx, adapter, observed } = await mount(
-    { safetyTokens: 0, charsPerToken: 4 },
+    TIGHT,
     { contextWindow: 1000 },
   )
   const prepared = await ctx.llm.prepareCall(
@@ -176,7 +179,7 @@ test('the prepared-call path Timeline uses passes through the waterfall and is t
 })
 
 test('a deep-frozen request is trimmed without mutating it', async () => {
-  const { ctx, adapter } = await mount({ safetyTokens: 0, charsPerToken: 4 }, { contextWindow: 300 })
+  const { ctx, adapter } = await mount(TIGHT, { contextWindow: 300 })
   const messages = [user('x'.repeat(2000)), user('Write a Timeline report')]
   for (const message of messages) Object.freeze(message.content), Object.freeze(message)
   Object.freeze(messages)
@@ -204,7 +207,7 @@ test('a request that cannot be trimmed is rejected locally with no adapter call 
 
 test('onOverBudget reject refuses to trim and rejects locally', async () => {
   const { ctx, adapter } = await mount(
-    { safetyTokens: 0, onOverBudget: 'reject', charsPerToken: 4 },
+    { ...TIGHT, onOverBudget: 'reject' },
     { contextWindow: 300 },
   )
   const req = timeline([user('o'.repeat(2000)), user('Write a Timeline report')])
@@ -215,7 +218,7 @@ test('onOverBudget reject refuses to trim and rejects locally', async () => {
 })
 
 test('main requests without a purpose and other purposes are never touched', async () => {
-  const { ctx, adapter } = await mount({ safetyTokens: 0, charsPerToken: 4 }, { contextWindow: 200 })
+  const { ctx, adapter } = await mount(TIGHT, { contextWindow: 200 })
   const big = [user('x'.repeat(4000))]
   const main = { provider: 'probe', model: 'm', messages: big }
   await collect(ctx.llm.stream(main))
@@ -231,7 +234,7 @@ test('main requests without a purpose and other purposes are never touched', asy
 
 test('a custom purposes list selects which auxiliary requests are budgeted', async () => {
   const { ctx, adapter } = await mount(
-    { purposes: ['other-purpose'], safetyTokens: 0, charsPerToken: 4 },
+    { ...TIGHT, purposes: ['other-purpose'] },
     { contextWindow: 200 },
   )
   const report = timeline([user('x'.repeat(4000))])
@@ -243,11 +246,11 @@ test('a custom purposes list selects which auxiliary requests are budgeted', asy
 })
 
 test('an unresolved model context window leaves the request untouched unless maxInputTokens is set', async () => {
-  const { ctx, adapter } = await mount({ safetyTokens: 0, charsPerToken: 4 }, {})
+  const { ctx, adapter } = await mount(TIGHT, {})
   const req = timeline([user('x'.repeat(4000)), user('Write a Timeline report')])
   await collect(ctx.llm.stream(req))
   assert.equal(adapter.seen[0], req, 'no window known: unchanged')
-  const capped = await mount({ safetyTokens: 0, maxInputTokens: 200, charsPerToken: 4 }, {})
+  const capped = await mount({ ...TIGHT, maxInputTokens: 200 }, {})
   const req2 = timeline([user('x'.repeat(4000)), user('Write a Timeline report')])
   await collect(capped.ctx.llm.stream(req2))
   assert.ok(capped.adapter.seen.length === 1)
@@ -256,7 +259,7 @@ test('an unresolved model context window leaves the request untouched unless max
 
 test('observeOnly reports both outcomes without changing what is sent', async () => {
   const { ctx, adapter, warnings } = await mount(
-    { observeOnly: true, safetyTokens: 0, charsPerToken: 4 },
+    { ...TIGHT, observeOnly: true },
     { contextWindow: 600 },
   )
   const trimmable = timeline([user('o'.repeat(2000)), user('Write a Timeline report')])
@@ -274,7 +277,7 @@ test('observeOnly reports both outcomes without changing what is sent', async ()
 
 test('a bounded warnLimit stops the log from growing per request', async () => {
   const { ctx, warnings } = await mount(
-    { warnLimit: 1, safetyTokens: 0, charsPerToken: 4 },
+    { ...TIGHT, warnLimit: 1 },
     { contextWindow: 600 },
   )
   for (let round = 0; round < 3; round += 1) {
@@ -285,7 +288,7 @@ test('a bounded warnLimit stops the log from growing per request', async () => {
 
 test('warnLimit 0 silences diagnostics while still trimming', async () => {
   const { ctx, adapter, warnings } = await mount(
-    { warnLimit: 0, safetyTokens: 0, charsPerToken: 4 },
+    { ...TIGHT, warnLimit: 0 },
     { contextWindow: 600 },
   )
   const req = timeline([user('o'.repeat(2000)), user('Write a Timeline report')])
@@ -296,7 +299,7 @@ test('warnLimit 0 silences diagnostics while still trimming', async () => {
 
 test('trimming preserves the tool-call/result pairing in the dispatched request', async () => {
   const { ctx, adapter } = await mount(
-    { safetyTokens: 0, charsPerToken: 4 },
+    TIGHT,
     { contextWindow: 1000 },
   )
   const call = toolCall('c1', '{"path":"' + 'x'.repeat(1000) + '"}')
@@ -307,6 +310,38 @@ test('trimming preserves the tool-call/result pairing in the dispatched request'
   const callIndex = sent.findIndex((m) => m.role === 'assistant')
   const resultIndex = sent.findIndex((m) => m.role === 'tool')
   assert.ok(callIndex === -1 && resultIndex === -1 || callIndex !== -1 && resultIndex !== -1, 'call and result travel together')
+})
+
+test('a trimmed report below the output floor is dispatched with maxTokens raised to the floor', async () => {
+  const { ctx, adapter, warnings } = await mount(
+    { safetyTokens: 0, safetyRatio: 0, charsPerToken: 4 },
+    { contextWindow: 4000 },
+  )
+  const messages = [user('o'.repeat(20000)), user('Write a Timeline report for this period')]
+  const req = timeline(messages)
+  await collect(ctx.llm.stream(req))
+  assert.equal(adapter.seen.length, 1)
+  const dispatched = adapter.seen[0]
+  assert.notEqual(dispatched, req, 'the trimmed request is a new object')
+  assert.equal(req.maxTokens, 100, 'the original request keeps its own maxTokens')
+  assert.equal(dispatched.maxTokens, 1024, 'the dispatched copy asks for the output floor')
+  assert.ok(dispatched.messages.length < messages.length, 'older messages were dropped')
+  assert.equal(warnings.length, 2)
+  assert.match(warnings[0], /side-request-budget: trimmed/)
+  assert.match(warnings[1], /below the 1024-token floor; raised to 1024/)
+})
+
+test('a report that asks for less than the output floor but fits is dispatched unchanged', async () => {
+  const { ctx, adapter, warnings } = await mount(
+    { safetyTokens: 0, safetyRatio: 0, charsPerToken: 4 },
+    { contextWindow: 4000 },
+  )
+  const req = timeline([user('hello'), user('Write a Timeline report')])
+  await collect(ctx.llm.stream(req))
+  assert.equal(adapter.seen.length, 1)
+  assert.equal(adapter.seen[0], req, 'identical object, maxTokens not raised')
+  assert.equal(adapter.seen[0].maxTokens, 100)
+  assert.deepEqual(warnings, [])
 })
 
 test('a bad mount config is rejected at load time, naming the key', async () => {
