@@ -78,7 +78,7 @@ Then:
 ## Install
 
 ```sh
-dsh plugin --profile <profile> add github:argszero/dsh-side-request-budget#v0.2.0
+dsh plugin --profile <profile> add github:argszero/dsh-side-request-budget#v0.3.0
 ```
 
 No configuration is required. To tune it, add a profile layer:
@@ -113,8 +113,8 @@ side requests keep being trimmed reports it a bounded number of times.
   `WeakSet` guard, because `llm/stream`'s `next()` takes no arguments and a
   loop-built request is deep-frozen. The listener registers with `prepend: true`
   so other listeners see exactly one dispatch per request.
-- `engines.dsh` covers the reported lines: `0.2.2-rc.x`, `0.2.3-alpha.x` and
-  `0.3.0-rc.x`.
+- `engines.dsh` covers the reported lines: `0.2.2-rc.x`, `0.2.3-alpha.x`,
+  `0.3.0-rc.x` and `0.4.0-alpha.x`/`0.4.0-rc.x`.
 
 ## Tests
 

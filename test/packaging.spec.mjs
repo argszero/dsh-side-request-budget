@@ -54,7 +54,7 @@ test('the dsh bundle patch exists and mounts this package by name and id', () =>
 })
 
 test('the engines range covers the reported lines', () => {
-  assert.equal(manifest.engines?.dsh, '>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0')
+  assert.equal(manifest.engines?.dsh, '>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.4.1-0')
 })
 
 test('the README names the discussions it answers and the install channel that exists', () => {
@@ -62,6 +62,6 @@ test('the README names the discussions it answers and the install channel that e
   assert.match(readme, /discussions\/15703/)
   assert.match(readme, /discussions\/15651/)
   assert.match(readme, /discussions\/16054/)
-  assert.match(readme, /dsh plugin --profile <profile> add github:argszero\/dsh-side-request-budget#v0\.2\.0/)
+  assert.match(readme, /dsh plugin --profile <profile> add github:argszero\/dsh-side-request-budget#v0\.3\.0/)
   assert.doesNotMatch(readme, /npm install @argszero\/dsh-side-request-budget/)
 })
